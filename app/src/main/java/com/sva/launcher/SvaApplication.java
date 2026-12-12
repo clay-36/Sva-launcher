@@ -4,8 +4,12 @@ import android.app.Activity;
 import android.app.Application;
 import android.os.Bundle;
 
+import java.util.HashSet;
+import java.util.Set;
+
 public final class SvaApplication extends Application implements Application.ActivityLifecycleCallbacks {
     private GuideReminders guideReminders;
+    private final Set<Activity> activeIptvPlayers = new HashSet<>();
 
     @Override public void onCreate() {
         super.onCreate();
@@ -15,6 +19,13 @@ public final class SvaApplication extends Application implements Application.Act
     }
 
     GuideReminders guideReminders() { return guideReminders; }
+
+    boolean isIptvPlaybackActive() { return !activeIptvPlayers.isEmpty(); }
+
+    void setIptvPlaybackActive(Activity activity, boolean active) {
+        if (active) activeIptvPlayers.add(activity);
+        else activeIptvPlayers.remove(activity);
+    }
 
     @Override public void onConfigurationChanged(android.content.res.Configuration config) {
         super.onConfigurationChanged(config);

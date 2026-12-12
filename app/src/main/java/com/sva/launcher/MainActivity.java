@@ -572,7 +572,8 @@ public final class MainActivity extends LocalizedActivity {
     private void startScreensaverIfIdle() {
         boolean playing = activeMediaController != null && activeMediaController.getPlaybackState() != null
                 && activeMediaController.getPlaybackState().getState() == PlaybackState.STATE_PLAYING;
-        if (screenActive && settingsScreen == null && hasWindowFocus() && !playing) {
+        if (screenActive && settingsScreen == null && hasWindowFocus() && !playing
+                && !((SvaApplication) getApplication()).isIptvPlaybackActive()) {
             startActivity(new Intent(this, ScreensaverPreviewActivity.class));
         } else if (screenActive) scheduleScreensaverIdle();
     }
