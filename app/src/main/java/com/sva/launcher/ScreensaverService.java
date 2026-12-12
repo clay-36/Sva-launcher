@@ -11,27 +11,25 @@ public final class ScreensaverService extends DreamService {
     private boolean dreaming;
     @Override public void onConfigurationChanged(android.content.res.Configuration config) {
         super.onConfigurationChanged(config);
+        if (!dreaming) return;
         if (slideshow != null) slideshow.stop();
         slideshow = new ScreensaverContent(AppLanguage.wrap(this));
         setContentView(slideshow);
-        if (dreaming) slideshow.start();
+        slideshow.start();
     }
-    @Override public void onAttachedToWindow() {
-        super.onAttachedToWindow();
+    @Override public void onDreamingStarted() {
+        super.onDreamingStarted();
+        if (((SvaApplication) getApplication()).isIptvPlaybackActive()) {
+            finish();
+            return;
+        }
+        dreaming = true;
         setInteractive(false);
         setFullscreen(true);
         setScreenBright(false);
         slideshow = new ScreensaverContent(this);
         setContentView(slideshow);
-    }
-    @Override public void onDreamingStarted() {
-        super.onDreamingStarted();
-        dreaming = true;
-        if (slideshow == null) {
-            slideshow = new ScreensaverContent(this);
-            setContentView(slideshow);
-        }
-        if (slideshow != null) slideshow.start();
+        slideshow.start();
     }
     @Override public void onDreamingStopped() {
         dreaming = false;

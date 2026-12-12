@@ -12,6 +12,7 @@ import android.os.Parcel;
 import android.os.SystemClock;
 import android.test.InstrumentationTestCase;
 import android.view.KeyEvent;
+import android.view.WindowManager;
 import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.Player;
@@ -54,8 +55,10 @@ public final class IptvPlaybackTest extends InstrumentationTestCase {
             assertTrue(server.entered.await(5, java.util.concurrent.TimeUnit.SECONDS));
             android.view.View buffering = activity.findViewById(androidx.media3.ui.R.id.exo_buffering);
             getInstrumentation().runOnMainSync(() -> assertEquals(android.view.View.VISIBLE, buffering.getVisibility()));
+            assertKeepsScreenOn(activity, true);
             server.release.countDown();
             awaitActivityPlayer(activity);
+            assertKeepsScreenOn(activity, true);
             getInstrumentation().runOnMainSync(() -> assertEquals(android.view.View.GONE, buffering.getVisibility()));
             java.lang.reflect.Method start = PlaybackActivity.class.getDeclaredMethod("startPlayback", PlaybackRequest.class);
             start.setAccessible(true);
@@ -74,6 +77,7 @@ public final class IptvPlaybackTest extends InstrumentationTestCase {
                 SystemClock.sleep(25);
             }
             assertTrue("Missing stream must produce an error", failed.get());
+            assertKeepsScreenOn(activity, false);
             getInstrumentation().runOnMainSync(() -> assertEquals(android.view.View.GONE, buffering.getVisibility()));
             java.lang.reflect.Method release = PlaybackActivity.class.getDeclaredMethod("releasePlayer"); release.setAccessible(true);
             getInstrumentation().runOnMainSync(() -> {
@@ -82,6 +86,47 @@ public final class IptvPlaybackTest extends InstrumentationTestCase {
                 assertEquals(android.view.View.GONE, buffering.getVisibility());
             });
         } finally { server.release.countDown(); getInstrumentation().runOnMainSync(activity::finish); }
+    }
+
+    public void testPlaybackRestoresKeepScreenOnAfterReturning() throws Exception {
+        Context context = getInstrumentation().getTargetContext();
+        Intent intent = new Intent(context, PlaybackActivity.class)
+                .putExtra("playbackRequest", plain("/plain/sample.mp4", "").toJson().toString())
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        PlaybackActivity activity = (PlaybackActivity) getInstrumentation().startActivitySync(intent);
+        try {
+            awaitActivityPlayer(activity);
+            assertKeepsScreenOn(activity, true);
+
+            Intent settingsIntent = new Intent(context, ScreensaverSettingsActivity.class)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            android.app.Activity settings = getInstrumentation().startActivitySync(settingsIntent);
+            try {
+                long deadline = SystemClock.uptimeMillis() + 5000;
+                SvaApplication application = (SvaApplication) activity.getApplication();
+                AtomicBoolean active = new AtomicBoolean(true);
+                while (active.get() && SystemClock.uptimeMillis() < deadline) {
+                    getInstrumentation().runOnMainSync(() -> active.set(application.isIptvPlaybackActive()));
+                    if (active.get()) SystemClock.sleep(25);
+                }
+                assertKeepsScreenOn(activity, false);
+            } finally {
+                getInstrumentation().runOnMainSync(settings::finish);
+            }
+
+            awaitActivityPlayer(activity);
+            assertKeepsScreenOn(activity, true);
+        } finally {
+            getInstrumentation().runOnMainSync(activity::finish);
+        }
+    }
+
+    private void assertKeepsScreenOn(PlaybackActivity activity, boolean expected) {
+        getInstrumentation().runOnMainSync(() -> {
+            int flags = activity.getWindow().getAttributes().flags;
+            assertEquals(expected, (flags & WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) != 0);
+            assertEquals(expected, ((SvaApplication) activity.getApplication()).isIptvPlaybackActive());
+        });
     }
 
     public void testOrdinaryHlsDashTsAndMp4RemainPlayable() throws Exception {

@@ -1,6 +1,5 @@
 package com.sva.launcher;
 
-import android.app.Activity;
 import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
@@ -11,6 +10,7 @@ import android.content.res.ColorStateList;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
+import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
@@ -37,6 +37,7 @@ import org.json.JSONObject;
 @UnstableApi
 public final class PlaybackActivity extends LocalizedActivity {
     private ExoPlayer player;
+    private PlaybackRequest playbackRequest;
     private PlayerView playerView;
     private LinearLayout infoPanel;
     private TextView message, programmeTitle, programmeTimes, nextProgramme;
@@ -61,7 +62,6 @@ public final class PlaybackActivity extends LocalizedActivity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
         Intent playback;
         boolean missingSession = false;
@@ -144,7 +144,7 @@ public final class PlaybackActivity extends LocalizedActivity {
         }
         String encodedRequest = playback.getStringExtra("playbackRequest");
         if (encodedRequest != null) {
-            try { startPlayback(PlaybackRequest.fromJson(new JSONObject(encodedRequest))); }
+            try { playbackRequest = PlaybackRequest.fromJson(new JSONObject(encodedRequest)); }
             catch (Exception ignored) { showError(AppLanguage.get(R.string.ui_invalid_channel_playback_configuration)); }
             return;
         }
@@ -155,11 +155,17 @@ public final class PlaybackActivity extends LocalizedActivity {
         Map<String, String> oldHeaders = new LinkedHashMap<>();
         ArrayList<String> pairs = playback.getStringArrayListExtra("licenseHeaders");
         if (pairs != null) for (int i = 0; i + 1 < pairs.size(); i += 2) oldHeaders.put(pairs.get(i), pairs.get(i + 1));
-        startPlayback(new PlaybackRequest(streamUrl, "", playback.getBooleanExtra("widevine", false) ? "widevine" : "",
-                licenseUrl == null ? "" : licenseUrl, "", new LinkedHashMap<>(), oldHeaders));
+        playbackRequest = new PlaybackRequest(streamUrl, "", playback.getBooleanExtra("widevine", false) ? "widevine" : "",
+                licenseUrl == null ? "" : licenseUrl, "", new LinkedHashMap<>(), oldHeaders);
+    }
+
+    @Override protected void onStart() {
+        super.onStart();
+        if (playbackRequest != null) startPlayback(playbackRequest);
     }
 
     private void startPlayback(PlaybackRequest request) {
+        playbackRequest = request;
         activeDrmType = request.drmType;
         try {
             Motion.show(infoPanel, false);
@@ -171,6 +177,10 @@ public final class PlaybackActivity extends LocalizedActivity {
                     .build());
             playerView.setPlayer(player);
             player.addListener(new Player.Listener() {
+                @Override public void onEvents(Player source, Player.Events events) {
+                    if (source == player) updateKeepScreenOn();
+                }
+
                 @Override public void onPlaybackStateChanged(int playbackState) {
                     if (playbackState == Player.STATE_READY) {
                         message.setText(AppLanguage.get(R.string.ui_playing_up_down_to_change_channel));
@@ -189,7 +199,9 @@ public final class PlaybackActivity extends LocalizedActivity {
             });
             player.prepare();
             player.play();
+            updateKeepScreenOn();
         } catch (Exception e) {
+            releasePlayer();
             showError("clearkey".equals(activeDrmType)
                     ? AppLanguage.get(R.string.ui_could_not_start_clearkey_playback_check_the_dash_format_keys_or)
                     : "widevine".equals(activeDrmType)
@@ -353,9 +365,18 @@ public final class PlaybackActivity extends LocalizedActivity {
 
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
 
+    private void updateKeepScreenOn() {
+        boolean keepScreenOn = player != null && player.getPlayWhenReady() && player.getPlayerError() == null
+                && (player.getPlaybackState() == Player.STATE_BUFFERING || player.getPlaybackState() == Player.STATE_READY);
+        int flag = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON;
+        if (keepScreenOn == ((getWindow().getAttributes().flags & flag) != 0)) return;
+        if (keepScreenOn) getWindow().addFlags(flag);
+        else getWindow().clearFlags(flag);
+        ((SvaApplication) getApplication()).setIptvPlaybackActive(this, keepScreenOn);
+    }
+
     @Override protected void onStop() {
         releasePlayer();
-        getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         super.onStop();
     }
 
@@ -369,8 +390,10 @@ public final class PlaybackActivity extends LocalizedActivity {
 
     private void releasePlayer() {
         if (player == null) return;
-        if (playerView != null) playerView.setPlayer(null);
-        player.release();
+        ExoPlayer previous = player;
         player = null;
+        updateKeepScreenOn();
+        if (playerView != null) playerView.setPlayer(null);
+        previous.release();
     }
 }
